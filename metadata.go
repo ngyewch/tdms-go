@@ -70,7 +70,8 @@ func ReadMetaData(r io.Reader, toc TableOfContents, previousSegment *Segment) (*
 			}
 			object.RawDataIndex = previousObject.RawDataIndex
 		} else if toc.DAQmxRawData() {
-			if rawDataIndexType == RawDataIndexTypeDAQmxFormatChangingScalerType {
+			switch rawDataIndexType {
+			case RawDataIndexTypeDAQmxFormatChangingScalerType:
 				object.RawDataIndex, err = ReadDAQmxRawDataIndex(r, valueReader)
 				if err != nil {
 					return nil, oops.
@@ -78,18 +79,18 @@ func ReadMetaData(r io.Reader, toc TableOfContents, previousSegment *Segment) (*
 						With("objectPath", object.Path).
 						Wrapf(err, "invalid DAQmx raw data index")
 				}
-			} else if rawDataIndexType == RawDataIndexTypeDAQmxDigitalLineScalerType {
+			case RawDataIndexTypeDAQmxDigitalLineScalerType:
 				return nil, oops.
 					In("Metadata").
 					With("objectPath", object.Path).
-					With("rawDataIndexType", fmt.Sprintf("0x%08x", object.RawDataIndex)).
-					Wrapf(err, "unsupported raw data index type (TODO)")
-			} else {
+					With("rawDataIndexType", fmt.Sprintf("0x%08x", rawDataIndexType)).
+					Errorf("unsupported raw data index type (TODO)")
+			default:
 				return nil, oops.
 					In("Metadata").
 					With("objectPath", object.Path).
-					With("rawDataIndexType", fmt.Sprintf("0x%08x", object.RawDataIndex)).
-					Wrapf(err, "unsupported raw data index type (TODO)")
+					With("rawDataIndexType", fmt.Sprintf("0x%08x", rawDataIndexType)).
+					Errorf("unsupported raw data index type (TODO)")
 			}
 		} else {
 			rawDataIndexBytes := make([]byte, rawDataIndexType)

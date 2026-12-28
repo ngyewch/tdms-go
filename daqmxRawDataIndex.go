@@ -65,7 +65,7 @@ func (index *DAQmxRawDataIndex) CheckCompatibility(rawDataIndex RawDataIndex) er
 	}
 }
 
-func ReadDAQmxRawDataIndex(r io.Reader, valueReader *ValueReader) (*DAQmxRawDataIndex, error) {
+func ReadDAQmxRawDataIndex(r io.Reader, valueReader *ValueReader, rawDataIndexType uint32) (*DAQmxRawDataIndex, error) {
 	var daqmxRawDataIndex DAQmxRawDataIndex
 	var err error
 	daqmxRawDataIndex.DataType, err = valueReader.ReadDataType(r)
@@ -94,9 +94,20 @@ func ReadDAQmxRawDataIndex(r io.Reader, valueReader *ValueReader) (*DAQmxRawData
 		return nil, fmt.Errorf("no scalers specified")
 	}
 	for i := 0; i < int(scalerVectorSize); i++ {
-		scaler, err := ReadDAQmxFormatChangingScaler(r, valueReader)
-		if err != nil {
-			return nil, err
+		var scaler Scaler
+		switch rawDataIndexType {
+		case RawDataIndexTypeDAQmxFormatChangingScalerType:
+			scaler, err = ReadDAQmxFormatChangingScaler(r, valueReader)
+			if err != nil {
+				return nil, err
+			}
+		case RawDataIndexTypeDAQmxDigitalLineScalerType:
+			scaler, err = ReadDAQmxDigitalLineScaler(r, valueReader)
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("unsupported raw data index type: 0x%08x", rawDataIndexType)
 		}
 		for len(daqmxRawDataIndex.Scalers) <= int(scaler.ScaleId()) {
 			daqmxRawDataIndex.Scalers = append(daqmxRawDataIndex.Scalers, nil)

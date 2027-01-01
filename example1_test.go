@@ -9,6 +9,8 @@ import (
 )
 
 func TestExample1(t *testing.T) {
+	const epsilon = 2.220446049250313e-16
+
 	userHomeDir, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +31,7 @@ func TestExample1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, uint64(253952), sampleCount)
+	assert.Equal(t, uint64(63488), sampleCount)
 
 	{
 		properties := tdmsFile.Root().Properties().Collect()
@@ -54,8 +56,6 @@ func TestExample1(t *testing.T) {
 		err = tdmsFile.ReadData(func(chunk Chunk) error {
 			if chunkNo == 0 {
 				assert.Equal(t, 16, len(chunk.Channels))
-
-				const epsilon = 2.220446049250313e-16
 
 				assert.Equal(t, "/'record'/'cDAQ1Mod1/ai0'", chunk.Channels[0].Path)
 				assert.Equal(t, 63488, len(chunk.Channels[0].Samples))

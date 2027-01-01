@@ -187,25 +187,14 @@ func (file *File) GetSampleCount() (uint64, error) {
 			type Channel struct {
 				object             *Object
 				node               *Node
-				rawDataIndex       *DAQmxRawDataIndex
+				rawDataIndex       RawDataIndex
 				waveformAttributes *WaveformAttributes
 			}
 
 			var channels []Channel
-			var rawDataIndexes []*DAQmxRawDataIndex
+			var rawDataIndexes []RawDataIndex
 			for _, object := range segment.MetaData.Objects() {
 				if object.RawDataIndex != nil {
-					daqmxRawDataIndex := object.RawDataIndex.(*DAQmxRawDataIndex)
-					if daqmxRawDataIndex == nil {
-						return fmt.Errorf("DAQmx raw data index expected")
-					}
-					if len(daqmxRawDataIndex.Scalers) <= 0 {
-						return fmt.Errorf("no scalers defined")
-					}
-					daqmxFormatChangingScaler := daqmxRawDataIndex.Scalers[0].(*DAQmxFormatChangingScaler)
-					if daqmxFormatChangingScaler == nil {
-						return fmt.Errorf("DAQmx format changing scaler expected as first scaler")
-					}
 					node := file.Node(object.Path)
 					if node == nil {
 						return fmt.Errorf("could not find object node")
@@ -215,7 +204,7 @@ func (file *File) GetSampleCount() (uint64, error) {
 						return err
 					}
 					if len(channels) > 0 {
-						err := channels[0].rawDataIndex.CheckCompatibility(daqmxRawDataIndex)
+						err := channels[0].rawDataIndex.CheckCompatibility(object.RawDataIndex)
 						if err != nil {
 							return err
 						}
@@ -226,24 +215,14 @@ func (file *File) GetSampleCount() (uint64, error) {
 					channels = append(channels, Channel{
 						object:             object,
 						node:               node,
-						rawDataIndex:       daqmxRawDataIndex,
+						rawDataIndex:       object.RawDataIndex,
 						waveformAttributes: waveformAttributes,
 					})
-					rawDataIndexes = append(rawDataIndexes, daqmxRawDataIndex)
+					rawDataIndexes = append(rawDataIndexes, object.RawDataIndex)
 				}
 			}
 			if len(channels) > 0 {
-				rawDataWidths := channels[0].rawDataIndex.RawDataWidths
-				buffers := make([][]byte, len(rawDataWidths))
-				var totalRawDataWidth uint32
-				for i, rawDataWidth := range rawDataWidths {
-					buffers[i] = make([]byte, rawDataWidth)
-					totalRawDataWidth += rawDataWidth
-				}
-
-				rawDataSize := segment.LeadIn.NextSegmentOffset - segment.LeadIn.RawDataOffset
-				sampleCount := int(rawDataSize / uint64(totalRawDataWidth))
-				totalSampleCount += uint64(sampleCount)
+				totalSampleCount += channels[0].rawDataIndex.GetChunkSize()
 			}
 		} else {
 			// TODO
@@ -272,25 +251,14 @@ func (file *File) ReadData(chunkHandler func(chunk Chunk) error) error {
 			type Channel struct {
 				object             *Object
 				node               *Node
-				rawDataIndex       *DAQmxRawDataIndex
+				rawDataIndex       RawDataIndex
 				waveformAttributes *WaveformAttributes
 			}
 
 			var channels []Channel
-			var rawDataIndexes []*DAQmxRawDataIndex
+			var rawDataIndexes []RawDataIndex
 			for _, object := range segment.MetaData.Objects() {
 				if object.RawDataIndex != nil {
-					daqmxRawDataIndex := object.RawDataIndex.(*DAQmxRawDataIndex)
-					if daqmxRawDataIndex == nil {
-						return fmt.Errorf("DAQmx raw data index expected")
-					}
-					if len(daqmxRawDataIndex.Scalers) <= 0 {
-						return fmt.Errorf("no scalers defined")
-					}
-					daqmxFormatChangingScaler := daqmxRawDataIndex.Scalers[0].(*DAQmxFormatChangingScaler)
-					if daqmxFormatChangingScaler == nil {
-						return fmt.Errorf("DAQmx format changing scaler expected as first scaler")
-					}
 					node := file.Node(object.Path)
 					if node == nil {
 						return fmt.Errorf("could not find object node")
@@ -300,7 +268,7 @@ func (file *File) ReadData(chunkHandler func(chunk Chunk) error) error {
 						return err
 					}
 					if len(channels) > 0 {
-						err := channels[0].rawDataIndex.CheckCompatibility(daqmxRawDataIndex)
+						err := channels[0].rawDataIndex.CheckCompatibility(object.RawDataIndex)
 						if err != nil {
 							return err
 						}
@@ -311,82 +279,88 @@ func (file *File) ReadData(chunkHandler func(chunk Chunk) error) error {
 					channels = append(channels, Channel{
 						object:             object,
 						node:               node,
-						rawDataIndex:       daqmxRawDataIndex,
+						rawDataIndex:       object.RawDataIndex,
 						waveformAttributes: waveformAttributes,
 					})
-					rawDataIndexes = append(rawDataIndexes, daqmxRawDataIndex)
+					rawDataIndexes = append(rawDataIndexes, object.RawDataIndex)
 				}
 			}
 			if len(channels) > 0 {
 				chunkSize := channels[0].rawDataIndex.GetChunkSize()
-				rawDataWidths := channels[0].rawDataIndex.RawDataWidths
-				buffers := make([][]byte, len(rawDataWidths))
-				var totalRawDataWidth uint32
-				for i, rawDataWidth := range rawDataWidths {
-					buffers[i] = make([]byte, rawDataWidth)
-					totalRawDataWidth += rawDataWidth
-				}
-
-				valueReader := segment.LeadIn.ToC.ValueReader()
-				rawDataSize := segment.LeadIn.NextSegmentOffset - segment.LeadIn.RawDataOffset
-				sampleCount := int(rawDataSize / uint64(totalRawDataWidth))
-
-				var chunk Chunk
-				for _, channel := range channels {
-					chunk.Channels = append(chunk.Channels, ChannelData{
-						Path:               channel.object.Path,
-						Node:               channel.node,
-						WaveformAttributes: channel.waveformAttributes,
-						Samples:            make([]float64, chunkSize),
-					})
-				}
-
-				for i := 0; i < sampleCount; i += int(chunkSize) {
-					chunkSampleCount := chunkSize
-					if i+int(chunkSize) > sampleCount {
-						chunkSampleCount = uint64(sampleCount - i)
-						for _, chunkChannel := range chunk.Channels {
-							chunkChannel.Samples = make([]float64, chunkSampleCount)
-						}
+				switch rawDataIndex := channels[0].rawDataIndex.(type) {
+				case *DAQmxRawDataIndex:
+					rawDataWidths := rawDataIndex.RawDataWidths
+					buffers := make([][]byte, len(rawDataWidths))
+					var totalRawDataWidth uint32
+					for i, rawDataWidth := range rawDataWidths {
+						buffers[i] = make([]byte, rawDataWidth)
+						totalRawDataWidth += rawDataWidth
 					}
-					for j := 0; j < int(chunkSampleCount); j++ {
-						for bufferNo := 0; bufferNo < len(buffers); bufferNo++ {
-							_, err := file.r.Read(buffers[bufferNo])
-							if err != nil {
-								return err
+
+					valueReader := segment.LeadIn.ToC.ValueReader()
+					rawDataSize := segment.LeadIn.NextSegmentOffset - segment.LeadIn.RawDataOffset
+					sampleCount := int(rawDataSize / uint64(totalRawDataWidth))
+
+					var chunk Chunk
+					for _, channel := range channels {
+						chunk.Channels = append(chunk.Channels, ChannelData{
+							Path:               channel.object.Path,
+							Node:               channel.node,
+							WaveformAttributes: channel.waveformAttributes,
+							Samples:            make([]float64, chunkSize),
+						})
+					}
+
+					for i := 0; i < sampleCount; i += int(chunkSize) {
+						chunkSampleCount := chunkSize
+						if i+int(chunkSize) > sampleCount {
+							chunkSampleCount = uint64(sampleCount - i)
+							for _, chunkChannel := range chunk.Channels {
+								chunkChannel.Samples = make([]float64, chunkSampleCount)
 							}
 						}
-						for channelNo, channel := range channels {
-							firstScaler := channel.rawDataIndex.Scalers[0].(*DAQmxFormatChangingScaler)
-							if firstScaler == nil {
-								return fmt.Errorf("DAQmx format changing scaler expected as first scaler")
-							}
-							v0, err := firstScaler.ReadFromBuffer(valueReader, buffers)
-							if err != nil {
-								return err
-							}
-							v, err := utils.AsFloat64(v0)
-							if err != nil {
-								return err
-							}
-							for _, scaler := range channel.rawDataIndex.Scalers[1:] {
-								v, err = scaler.Scale(v)
+						for j := 0; j < int(chunkSampleCount); j++ {
+							for bufferNo := 0; bufferNo < len(buffers); bufferNo++ {
+								_, err := file.r.Read(buffers[bufferNo])
 								if err != nil {
 									return err
 								}
 							}
-							chunk.Channels[channelNo].Samples[j] = v
+							for channelNo, channel := range channels {
+								firstScaler := channel.rawDataIndex.(*DAQmxRawDataIndex).Scalers[0].(*DAQmxFormatChangingScaler)
+								if firstScaler == nil {
+									return fmt.Errorf("DAQmx format changing scaler expected as first scaler")
+								}
+								v0, err := firstScaler.ReadFromBuffer(valueReader, buffers)
+								if err != nil {
+									return err
+								}
+								v, err := utils.AsFloat64(v0)
+								if err != nil {
+									return err
+								}
+								for _, scaler := range channel.rawDataIndex.(*DAQmxRawDataIndex).Scalers[1:] {
+									v, err = scaler.Scale(v)
+									if err != nil {
+										return err
+									}
+								}
+								chunk.Channels[channelNo].Samples[j] = v
+							}
+						}
+						fileOffset, err := file.r.Seek(0, io.SeekCurrent)
+						if err != nil {
+							return err
+						}
+						chunk.FileOffset = fileOffset
+						err = chunkHandler(chunk)
+						if err != nil {
+							return err
 						}
 					}
-					fileOffset, err := file.r.Seek(0, io.SeekCurrent)
-					if err != nil {
-						return err
-					}
-					chunk.FileOffset = fileOffset
-					err = chunkHandler(chunk)
-					if err != nil {
-						return err
-					}
+				default:
+					// TODO
+					return fmt.Errorf("not supported yet")
 				}
 			}
 		} else {

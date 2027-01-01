@@ -327,11 +327,15 @@ func (file *File) ReadData(chunkHandler func(chunk Chunk) error) error {
 								}
 							}
 							for channelNo, channel := range channels {
-								firstScaler := channel.rawDataIndex.(*DAQmxRawDataIndex).Scalers[0].(*DAQmxFormatChangingScaler)
-								if firstScaler == nil {
-									return fmt.Errorf("DAQmx format changing scaler expected as first scaler")
+								daqmxRawDataIndex, ok := channel.rawDataIndex.(*DAQmxRawDataIndex)
+								if !ok {
+									return fmt.Errorf("DAQmxRawDataIndex expected")
 								}
-								v0, err := firstScaler.ReadFromBuffer(valueReader, buffers)
+								daqmxInputScaler, ok := daqmxRawDataIndex.Scalers[0].(DAQmxInputScaler)
+								if !ok {
+									return fmt.Errorf("first scaler must implement DAQmxInputScaler")
+								}
+								v0, err := daqmxInputScaler.ReadFromBuffer(valueReader, buffers)
 								if err != nil {
 									return err
 								}

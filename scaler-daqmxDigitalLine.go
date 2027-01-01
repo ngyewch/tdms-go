@@ -1,6 +1,7 @@
 package tdms
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 )
@@ -48,5 +49,21 @@ func (scaler *DAQmxDigitalLineScaler) Scale(v any) (float64, error) {
 }
 
 func (scaler *DAQmxDigitalLineScaler) ReadFromBuffer(vr *ValueReader, buffers [][]byte) (any, error) {
-	return 0, fmt.Errorf("DAQmxDigitalLineScaler.ReadFromBuffer not implemented")
+	if scaler.rawBufferIndex >= uint32(len(buffers)) {
+		return nil, fmt.Errorf("buffer index out of range")
+	}
+	buffer := buffers[scaler.rawBufferIndex]
+	bitOffset := scaler.rawBitOffset % 8
+	bitMask := 1 << bitOffset
+	v, err := vr.ReadValueForDataType(bytes.NewReader(buffer), scaler.dataType)
+	if err != nil {
+		return nil, err
+	}
+	u8, ok := v.(uint8)
+	if !ok {
+		return nil, fmt.Errorf("value is not uint8 [%T]", v)
+	}
+	u8 &= uint8(bitMask)
+	u8 >>= bitMask
+	return u8, nil
 }
